@@ -1,0 +1,4 @@
+# Copied web bundle and Electron build outputs
+renderer-dist/
+dist/
+release/
