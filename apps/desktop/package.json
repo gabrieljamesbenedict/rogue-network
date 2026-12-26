@@ -1,0 +1,77 @@
+{
+  "name": "@rogue-network/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Private, serverless, end-to-end encrypted peer-to-peer messaging over WebRTC",
+  "author": "Rogue Network Contributors",
+  "homepage": "https://gabrieljamesbenedict.github.io/rogue-network/",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-renderer.cjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "electron .",
+    "dist": "electron-builder --publish never",
+    "generate-icon": "node scripts/generate-icon.cjs"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.0",
+    "electron": "35.7.5",
+    "electron-builder": "^26.0.12",
+    "typescript": "^5.7.2"
+  },
+  "build": {
+    "appId": "dev.roguenetwork.app",
+    "productName": "Rogue Network",
+    "directories": {
+      "output": "release",
+      "buildResources": "assets"
+    },
+    "files": [
+      "dist/**/*",
+      "renderer-dist/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "protocols": [
+      {
+        "name": "Rogue Network",
+        "schemes": [
+          "rogue"
+        ]
+      }
+    ],
+    "win": {
+      "icon": "assets/icon.png",
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "rogue-network-${version}-windows-${arch}-setup.${ext}"
+    },
+    "portable": {
+      "artifactName": "rogue-network-${version}-windows-${arch}-portable.${ext}"
+    },
+    "linux": {
+      "icon": "assets/icon.png",
+      "target": [
+        "AppImage"
+      ],
+      "category": "Network",
+      "artifactName": "rogue-network-${version}-linux-${arch}.${ext}"
+    },
+    "mac": {
+      "icon": "assets/icon.png",
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.social-networking",
+      "artifactName": "rogue-network-${version}-macos-${arch}.${ext}",
+      "identity": null
+    }
+  }
+}
