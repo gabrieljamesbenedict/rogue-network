@@ -1,0 +1,216 @@
+/* ==========================================================================
+   Rogue Network — Design Tokens
+   Aesthetic: Field Radio / Technical Utility
+   Color space: OKLCH with tinted neutrals, Light default + Dark theme
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* ── Surfaces (Light — Warm Paper & Tinted Stone) ── */
+  --bg-canvas: oklch(0.968 0.006 95);        /* #F6F5F1 */
+  --bg-sidebar: oklch(0.935 0.009 92);       /* #ECEAE3 */
+  --bg-elevated: oklch(1 0 0);               /* #FFFFFF */
+  --bg-hover: oklch(0.905 0.011 90);         /* #E3E0D7 */
+  --bg-active: oklch(0.880 0.012 90);        /* #DAD6CB */
+  --bg-scrim: oklch(0.18 0.006 250 / 0.52);
+
+  /* ── Ink (Light — Deep Charcoal & Accessible Muted Slate) ── */
+  --ink-primary: oklch(0.215 0.006 255);     /* #191A1C (>=14.4:1) */
+  --ink-muted: oklch(0.468 0.011 260);       /* #575A60 (>=5.7:1) */
+  --ink-subtle: oklch(0.540 0.010 260);      /* Decorative/disabled only */
+
+  /* ── Borders (1px Hairlines) ── */
+  --border-subtle: oklch(0.872 0.010 92);    /* #D9D6CE */
+  --border-strong: oklch(0.805 0.012 90);    /* #C4C0B6 */
+
+  /* ── Single Accent (Deep Signal Cobalt — <=10% surface area) ── */
+  --accent: oklch(0.458 0.088 232);          /* #1E5A78 */
+  --accent-hover: oklch(0.388 0.080 232);    /* #164760 */
+  --accent-subtle: oklch(0.458 0.088 232 / 0.10);
+  --accent-ink: oklch(1 0 0);                /* #FFFFFF (>=7.5:1 on --accent) */
+  --focus-ring: var(--accent);
+
+  /* ── Semantic Status (Muted, High-Contrast, Non-Neon) ── */
+  --status-connected: oklch(0.482 0.082 158);        /* #2C6B4F Sage-Green */
+  --status-connected-bg: oklch(0.482 0.082 158 / 0.10);
+  --status-syncing: oklch(0.515 0.112 72);           /* #8A5A12 Ochre */
+  --status-syncing-bg: oklch(0.515 0.112 72 / 0.12);
+  --status-error: oklch(0.485 0.145 25);             /* #A63232 Crimson */
+  --status-error-bg: oklch(0.485 0.145 25 / 0.10);
+  --status-error-ink: oklch(1 0 0);
+
+  /* ── Typography ── */
+  --font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', 'Cascadia Mono', 'Consolas', monospace;
+
+  --text-xs: 0.75rem;                                /* 12px */
+  --text-sm: 0.875rem;                               /* 14px */
+  --text-base: 0.9375rem;                            /* 15px */
+  --text-md: 1rem;                                   /* 16px (also mobile input floor) */
+  --text-lg: clamp(1.0625rem, 0.98rem + 0.35vw, 1.25rem);
+  --text-xl: clamp(1.25rem, 1.1rem + 0.65vw, 1.625rem);
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+
+  --leading-tight: 1.2;
+  --leading-snug: 1.35;
+  --leading-normal: 1.55;
+  --leading-mono: 1.45;
+
+  --tracking-tight: -0.015em;
+  --tracking-normal: 0em;
+  --tracking-mono: 0.01em;
+
+  --measure-message: 65ch;
+  --measure-prose: 68ch;
+
+  /* ── Spacing Scale (4px / 8px Grid) ── */
+  --space-0: 0;
+  --space-1: 0.25rem;   /* 4px */
+  --space-2: 0.5rem;    /* 8px */
+  --space-3: 0.75rem;   /* 12px */
+  --space-4: 1rem;      /* 16px */
+  --space-5: 1.25rem;   /* 20px */
+  --space-6: 1.5rem;    /* 24px */
+  --space-8: 2rem;      /* 32px */
+  --space-10: 2.5rem;   /* 40px */
+  --space-12: 3rem;     /* 48px */
+
+  /* ── Radii (Concentric Nesting: inner <= outer - padding) ── */
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-full: 9999px;
+
+  /* ── Layout Dimensions & Safe Areas ── */
+  --sidebar-width: 280px;
+  --header-height: 52px;
+  --composer-min-height: 56px;
+  --border-width: 1px;
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+
+  /* ── Shadows (Subtle, Ink-Tinted, No Glows) ── */
+  --shadow-sm: 0 1px 2px oklch(0.215 0.006 255 / 0.06);
+  --shadow-md: 0 4px 12px oklch(0.215 0.006 255 / 0.08),
+               0 1px 2px oklch(0.215 0.006 255 / 0.05);
+  --shadow-lg: 0 12px 28px oklch(0.215 0.006 255 / 0.12),
+               0 2px 6px oklch(0.215 0.006 255 / 0.06);
+
+  /* ── Z-Index Layers ── */
+  --z-base: 0;
+  --z-sticky: 10;
+  --z-banner: 20;
+  --z-popover: 30;
+  --z-backdrop: 40;
+  --z-modal: 50;
+  --z-toast: 60;
+
+  /* ── Motion (Transform & Opacity Only) ── */
+  --duration-instant: 80ms;
+  --duration-fast: 140ms;
+  --duration-normal: 200ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* ==========================================================================
+   Dark Theme — Explicit Attribute & OS Preference
+   ========================================================================== */
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg-canvas: oklch(0.194 0.007 248);       /* #131517 */
+  --bg-sidebar: oklch(0.230 0.009 252);      /* #1A1D21 */
+  --bg-elevated: oklch(0.264 0.011 255);     /* #21252B */
+  --bg-hover: oklch(0.306 0.013 255);        /* #2A2F37 */
+  --bg-active: oklch(0.340 0.014 255);       /* #323842 */
+  --bg-scrim: oklch(0.08 0.005 250 / 0.68);
+
+  --ink-primary: oklch(0.943 0.004 258);     /* #ECEDF0 (>=12.6:1) */
+  --ink-muted: oklch(0.708 0.014 256);       /* #9BA1AA (>=5.8:1) */
+  --ink-subtle: oklch(0.580 0.012 256);
+
+  --border-subtle: oklch(0.308 0.013 255);   /* #2B3038 */
+  --border-strong: oklch(0.376 0.015 255);   /* #3B414B */
+
+  --accent: oklch(0.702 0.095 228);          /* #5CA4C8 */
+  --accent-hover: oklch(0.758 0.092 228);    /* #72B4D6 */
+  --accent-subtle: oklch(0.702 0.095 228 / 0.14);
+  --accent-ink: oklch(0.205 0.025 235);      /* #0E1A22 (>=7.3:1 on --accent) */
+  --focus-ring: var(--accent);
+
+  --status-connected: oklch(0.732 0.085 158);        /* #6DB893 */
+  --status-connected-bg: oklch(0.732 0.085 158 / 0.14);
+  --status-syncing: oklch(0.745 0.118 76);           /* #D4A14D */
+  --status-syncing-bg: oklch(0.745 0.118 76 / 0.14);
+  --status-error: oklch(0.675 0.140 22);             /* #E07070 */
+  --status-error-bg: oklch(0.675 0.140 22 / 0.14);
+  --status-error-ink: oklch(0.16 0.02 22);
+
+  --shadow-sm: 0 1px 2px oklch(0.05 0.005 250 / 0.35);
+  --shadow-md: 0 6px 16px oklch(0.05 0.005 250 / 0.45),
+               0 1px 2px oklch(0.05 0.005 250 / 0.30);
+  --shadow-lg: 0 16px 36px oklch(0.05 0.005 250 / 0.55),
+               0 2px 8px oklch(0.05 0.005 250 / 0.35);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+
+    --bg-canvas: oklch(0.194 0.007 248);
+    --bg-sidebar: oklch(0.230 0.009 252);
+    --bg-elevated: oklch(0.264 0.011 255);
+    --bg-hover: oklch(0.306 0.013 255);
+    --bg-active: oklch(0.340 0.014 255);
+    --bg-scrim: oklch(0.08 0.005 250 / 0.68);
+
+    --ink-primary: oklch(0.943 0.004 258);
+    --ink-muted: oklch(0.708 0.014 256);
+    --ink-subtle: oklch(0.580 0.012 256);
+
+    --border-subtle: oklch(0.308 0.013 255);
+    --border-strong: oklch(0.376 0.015 255);
+
+    --accent: oklch(0.702 0.095 228);
+    --accent-hover: oklch(0.758 0.092 228);
+    --accent-subtle: oklch(0.702 0.095 228 / 0.14);
+    --accent-ink: oklch(0.205 0.025 235);
+    --focus-ring: var(--accent);
+
+    --status-connected: oklch(0.732 0.085 158);
+    --status-connected-bg: oklch(0.732 0.085 158 / 0.14);
+    --status-syncing: oklch(0.745 0.118 76);
+    --status-syncing-bg: oklch(0.745 0.118 76 / 0.14);
+    --status-error: oklch(0.675 0.140 22);
+    --status-error-bg: oklch(0.675 0.140 22 / 0.14);
+    --status-error-ink: oklch(0.16 0.02 22);
+
+    --shadow-sm: 0 1px 2px oklch(0.05 0.005 250 / 0.35);
+    --shadow-md: 0 6px 16px oklch(0.05 0.005 250 / 0.45),
+                 0 1px 2px oklch(0.05 0.005 250 / 0.30);
+    --shadow-lg: 0 16px 36px oklch(0.05 0.005 250 / 0.55),
+                 0 2px 8px oklch(0.05 0.005 250 / 0.35);
+  }
+}
+
+/* ==========================================================================
+   Reduced Motion
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-instant: 0.01ms;
+    --duration-fast: 0.01ms;
+    --duration-normal: 0.01ms;
+  }
+}
