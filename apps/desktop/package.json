@@ -5,6 +5,7 @@
   "description": "Private, serverless, end-to-end encrypted peer-to-peer messaging over WebRTC",
   "author": "Rogue Network Contributors",
   "homepage": "https://gabrieljamesbenedict.github.io/rogue-network/",
+  "repository": "https://github.com/gabrieljamesbenedict/rogue-network",
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-renderer.cjs",
@@ -22,6 +23,8 @@
   "build": {
     "appId": "dev.roguenetwork.app",
     "productName": "Rogue Network",
+    "executableName": "rogue-network",
+    "publish": null,
     "directories": {
       "output": "release",
       "buildResources": "assets"
