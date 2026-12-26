@@ -1,0 +1,327 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0). Defaults to v<package.json version> if omitted.'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test & Resolve Release Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Resolve release tag and version
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${{ inputs.tag }}" ]]; then
+            TAG="${{ inputs.tag }}"
+          else
+            PKG_VERSION="$(node -p "require('./package.json').version")"
+            TAG="v${PKG_VERSION}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved release tag=${TAG}, version=${VERSION}"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build workspace libraries
+        shell: bash
+        run: |
+          npm run build --workspace=@rogue-network/shared --if-present
+          npm run build --workspace=@rogue-network/p2p-core --if-present
+          npm run build --workspace=@rogue-network/ui --if-present
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Run tests
+        run: npm test
+
+  build-desktop:
+    name: Build Desktop (${{ matrix.platform }})
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+          - os: windows-latest
+            platform: windows
+          - os: macos-latest
+            platform: macos
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build workspaces, web, and desktop
+        shell: bash
+        run: |
+          npm run build --workspace=@rogue-network/shared --if-present
+          npm run build --workspace=@rogue-network/p2p-core --if-present
+          npm run build --workspace=@rogue-network/ui --if-present
+          npm run build:web
+          npm run build:desktop
+
+      - name: Package desktop installers
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: |
+          if [ -z "${CSC_LINK:-}" ]; then
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+          fi
+          npm --workspace=@rogue-network/desktop run dist
+
+      - name: Collect desktop release installers
+        shell: bash
+        run: |
+          mkdir -p dist-artifacts/desktop
+          shopt -s nullglob
+          for artifact in \
+            apps/desktop/release/*.exe \
+            apps/desktop/release/*.AppImage \
+            apps/desktop/release/*.dmg \
+            apps/desktop/release/*.zip; do
+            cp -v "$artifact" dist-artifacts/desktop/
+          done
+          if [ -z "$(ls -A dist-artifacts/desktop)" ]; then
+            echo "::error::No desktop installers (*.exe, *.AppImage, *.dmg, *.zip) found in apps/desktop/release/"
+            ls -la apps/desktop/release/ || true
+            exit 1
+          fi
+
+      - name: Upload desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: dist-artifacts/desktop/*
+          if-no-files-found: error
+
+  build-mobile:
+    name: Build Android APK
+    needs: test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build workspaces and web app
+        shell: bash
+        run: |
+          npm run build --workspace=@rogue-network/shared --if-present
+          npm run build --workspace=@rogue-network/p2p-core --if-present
+          npm run build --workspace=@rogue-network/ui --if-present
+          npm run build:web
+
+      - name: Sync Capacitor Android project
+        run: npm --workspace=@rogue-network/mobile run sync
+
+      - name: Prepare Android release keystore
+        id: keystore
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          KEYSTORE_PATH="${GITHUB_WORKSPACE}/apps/mobile/android/app/release.keystore"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "Using configured ANDROID_KEYSTORE_BASE64 secret."
+            echo "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_PATH}"
+            STORE_PASS="${ANDROID_KEYSTORE_PASSWORD}"
+            KEY_ALIAS="${ANDROID_KEY_ALIAS}"
+            KEY_PASS="${ANDROID_KEY_PASSWORD:-$STORE_PASS}"
+          else
+            echo "ANDROID_KEYSTORE_BASE64 not set; generating ephemeral release keystore."
+            STORE_PASS="rogue-network-ephemeral-keystore"
+            KEY_ALIAS="rogue-release"
+            KEY_PASS="${STORE_PASS}"
+            keytool -genkeypair -v \
+              -keystore "${KEYSTORE_PATH}" \
+              -alias "${KEY_ALIAS}" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "${STORE_PASS}" \
+              -keypass "${KEY_PASS}" \
+              -dname "CN=Rogue Network, OU=Release, O=Rogue Network, L=Unknown, S=Unknown, C=US"
+          fi
+
+          echo "::add-mask::${STORE_PASS}"
+          echo "::add-mask::${KEY_PASS}"
+          echo "ANDROID_KEYSTORE_FILE=${KEYSTORE_PATH}" >> "${GITHUB_ENV}"
+          echo "ANDROID_KEYSTORE_PASSWORD=${STORE_PASS}" >> "${GITHUB_ENV}"
+          echo "ANDROID_KEY_ALIAS=${KEY_ALIAS}" >> "${GITHUB_ENV}"
+          echo "ANDROID_KEY_PASSWORD=${KEY_PASS}" >> "${GITHUB_ENV}"
+
+      - name: Build and sign release APK
+        shell: bash
+        env:
+          VERSION: ${{ needs.test.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd apps/mobile/android
+          chmod +x gradlew
+          ./gradlew assembleRelease
+
+          APK_DIR="app/build/outputs/apk/release"
+          mkdir -p "${GITHUB_WORKSPACE}/dist-artifacts/mobile"
+          FINAL_APK="${GITHUB_WORKSPACE}/dist-artifacts/mobile/rogue-network-${VERSION}-android.apk"
+
+          BUILD_TOOLS_DIR="$(find "${ANDROID_HOME}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          if [ -z "${BUILD_TOOLS_DIR}" ]; then
+            echo "::error::Android SDK build-tools not found under ${ANDROID_HOME}/build-tools"
+            exit 1
+          fi
+          APKSIGNER="${BUILD_TOOLS_DIR}/apksigner"
+          ZIPALIGN="${BUILD_TOOLS_DIR}/zipalign"
+
+          if [ -f "${APK_DIR}/app-release.apk" ]; then
+            SOURCE_APK="${APK_DIR}/app-release.apk"
+          elif [ -f "${APK_DIR}/app-release-unsigned.apk" ]; then
+            SOURCE_APK="${APK_DIR}/app-release-unsigned.apk"
+          else
+            echo "::error::No release APK found in ${APK_DIR}"
+            ls -la "${APK_DIR}" || true
+            exit 1
+          fi
+
+          if "${APKSIGNER}" verify "${SOURCE_APK}" >/dev/null 2>&1; then
+            echo "APK is already signed by Gradle; copying to ${FINAL_APK}."
+            cp "${SOURCE_APK}" "${FINAL_APK}"
+          else
+            echo "Signing APK with zipalign + apksigner (v1+v2)..."
+            ALIGNED_APK="${APK_DIR}/app-release-aligned.apk"
+            "${ZIPALIGN}" -f -p 4 "${SOURCE_APK}" "${ALIGNED_APK}"
+            "${APKSIGNER}" sign \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --ks "${ANDROID_KEYSTORE_FILE}" \
+              --ks-key-alias "${ANDROID_KEY_ALIAS}" \
+              --ks-pass "pass:${ANDROID_KEYSTORE_PASSWORD}" \
+              --key-pass "pass:${ANDROID_KEY_PASSWORD}" \
+              --out "${FINAL_APK}" \
+              "${ALIGNED_APK}"
+          fi
+
+          "${APKSIGNER}" verify --verbose "${FINAL_APK}"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-android
+          path: dist-artifacts/mobile/rogue-network-${{ needs.test.outputs.version }}-android.apk
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs:
+      - test
+      - build-desktop
+      - build-mobile
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        working-directory: release-assets
+        run: |
+          set -euo pipefail
+          find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\0' \
+            | sort -z \
+            | xargs -0 sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.test.outputs.tag }}
+          name: Rogue Network ${{ needs.test.outputs.tag }}
+          generate_release_notes: true
+          files: release-assets/*
+          body: |
+            ## Rogue Network ${{ needs.test.outputs.tag }}
+
+            ### Live Web App
+            - https://gabrieljamesbenedict.github.io/rogue-network/
+
+            ### Desktop Installers
+            - **Linux**: `.AppImage`
+            - **Windows**: `.exe`
+            - **macOS**: `.dmg` / `.zip`
+
+            ### Android
+            - `rogue-network-${{ needs.test.outputs.version }}-android.apk` (signed v1+v2 APK)
+
+            ### Verification
+            Download `SHA256SUMS.txt` alongside any installer and verify:
+            ```sh
+            sha256sum -c SHA256SUMS.txt --ignore-missing
+            ```
