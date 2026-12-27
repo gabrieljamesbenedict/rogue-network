@@ -1,6 +1,6 @@
 {
   "name": "@rogue-network/desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Private, serverless, end-to-end encrypted peer-to-peer messaging over WebRTC",
   "author": "Rogue Network Contributors",
@@ -14,6 +14,9 @@
     "dist": "electron-builder --publish never",
     "generate-icon": "node scripts/generate-icon.cjs"
   },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
   "devDependencies": {
     "@types/node": "^20.17.0",
     "electron": "35.7.5",
@@ -24,7 +27,12 @@
     "appId": "dev.roguenetwork.app",
     "productName": "Rogue Network",
     "executableName": "rogue-network",
-    "publish": null,
+    "publish": {
+      "provider": "github",
+      "owner": "gabrieljamesbenedict",
+      "repo": "rogue-network",
+      "releaseType": "release"
+    },
     "directories": {
       "output": "release",
       "buildResources": "assets"

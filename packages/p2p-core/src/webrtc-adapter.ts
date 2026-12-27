@@ -1,6 +1,9 @@
 import {
+  MESSAGE_RETENTION_MS,
   base64UrlToBytes,
   bytesToBase64Url,
+  clampMessageTimestamp,
+  compareMessages,
   decodeRoomInvite,
   decryptJson,
   derivePeerId,
@@ -15,6 +18,7 @@ import {
   hashRoomTopic,
   importPrivateKeyJwk,
   importPublicKeyJwk,
+  isMessageExpired,
   signData,
   verifySignature,
   type AppError,
@@ -64,6 +68,9 @@ const DEFAULT_ICE_GATHERING_TIMEOUT_MS = 4_000;
 const MANUAL_DATA_CHANNEL_LABEL = 'rogue-network';
 const TRYSTERO_ACTION_NAMESPACE = 'rn-pkt';
 
+/** Default periodic pruning interval (15 minutes). */
+export const DEFAULT_PRUNE_INTERVAL_MS = 15 * 60 * 1000;
+
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
@@ -103,6 +110,12 @@ export interface WebRtcTransportAdapterOptions {
   iceGatheringTimeoutMs?: number;
   /** Enable automatic Trystero Nostr signaling (default: true). */
   enableTrystero?: boolean;
+  /** Rolling message retention window in ms (default: 7 days / MESSAGE_RETENTION_MS). */
+  retentionMs?: number;
+  /** Periodic pruning interval in ms (default: 15 minutes; set 0 to disable periodic timer). */
+  pruneIntervalMs?: number;
+  /** Optional clock provider (defaults to Date.now, primarily for deterministic tests). */
+  nowFn?: () => number;
 }
 
 type EncryptedPacket = {
@@ -349,11 +362,15 @@ export class WebRtcTransportAdapter implements TransportAdapter {
   ) => RTCPeerConnection;
   private readonly iceGatheringTimeoutMs: number;
   private readonly enableTrystero: boolean;
+  private readonly retentionMs: number;
+  private readonly pruneIntervalMs: number;
+  private readonly nowFn: () => number;
 
   private identity: StoredIdentity | null = null;
   private privateKey: CryptoKey | null = null;
   private initialized = false;
   private destroyed = false;
+  private pruneTimer: ReturnType<typeof setInterval> | null = null;
 
   private listeners = new Set<TransportEventListener>();
   private rooms = new Map<string, ActiveRoomState>();
@@ -383,6 +400,9 @@ export class WebRtcTransportAdapter implements TransportAdapter {
     this.iceGatheringTimeoutMs =
       options.iceGatheringTimeoutMs ?? DEFAULT_ICE_GATHERING_TIMEOUT_MS;
     this.enableTrystero = options.enableTrystero ?? true;
+    this.retentionMs = options.retentionMs ?? MESSAGE_RETENTION_MS;
+    this.pruneIntervalMs = options.pruneIntervalMs ?? DEFAULT_PRUNE_INTERVAL_MS;
+    this.nowFn = options.nowFn ?? Date.now;
   }
 
   async init(): Promise<PeerIdentity> {
@@ -421,6 +441,9 @@ export class WebRtcTransportAdapter implements TransportAdapter {
 
       const publicIdentity = toPublicIdentity(stored);
       this.emit({ type: 'identity:updated', identity: publicIdentity });
+
+      await this.pruneExpired();
+      this.startPruneTimer();
 
       const persistedRooms = await this.storage.listRooms();
       for (const room of persistedRooms) {
@@ -595,7 +618,11 @@ export class WebRtcTransportAdapter implements TransportAdapter {
     options?: ListMessagesOptions,
   ): Promise<ChatMessage[]> {
     await this.requireIdentity();
-    return this.storage.listMessages(roomId, options);
+    const now = this.nowFn();
+    const messages = await this.storage.listMessages(roomId, options);
+    return messages
+      .filter((m) => !isMessageExpired(m.timestamp, now, this.retentionMs))
+      .sort(compareMessages);
   }
 
   async sendMessage(roomId: string, content: string): Promise<ChatMessage> {
@@ -616,7 +643,7 @@ export class WebRtcTransportAdapter implements TransportAdapter {
     }
 
     const id = globalThis.crypto.randomUUID();
-    const timestamp = Date.now();
+    const timestamp = this.nowFn();
     const signature = await signData(
       this.privateKey,
       canonicalMessagePayload({
@@ -871,6 +898,7 @@ export class WebRtcTransportAdapter implements TransportAdapter {
       return;
     }
     this.destroyed = true;
+    this.stopPruneTimer();
 
     const activeRooms = Array.from(this.rooms.values());
     this.rooms.clear();
@@ -1317,7 +1345,11 @@ export class WebRtcTransportAdapter implements TransportAdapter {
       publicKeyJwk: this.identity.publicKeyJwk,
     };
 
-    const localMessages = await this.storage.listMessages(active.room.id);
+    await this.pruneExpired();
+    const now = this.nowFn();
+    const localMessages = (await this.storage.listMessages(active.room.id))
+      .filter((m) => !isMessageExpired(m.timestamp, now, this.retentionMs))
+      .sort(compareMessages);
     const sinceTimestamp =
       localMessages.length > 0 ? (localMessages[0]?.timestamp ?? 0) : 0;
 
@@ -1515,6 +1547,12 @@ export class WebRtcTransportAdapter implements TransportAdapter {
       return;
     }
 
+    const now = this.nowFn();
+    if (isMessageExpired(wireMsg.timestamp, now, this.retentionMs)) {
+      // Source of Truth contract: never accept or resurrect messages outside retention window.
+      return;
+    }
+
     const valid = await this.verifyWireChatMessage(wireMsg);
     if (!valid) {
       this.emitError('CRYPTO_ERROR', 'Rejected message with invalid ECDSA signature.', {
@@ -1524,6 +1562,7 @@ export class WebRtcTransportAdapter implements TransportAdapter {
       return;
     }
 
+    const safeTimestamp = clampMessageTimestamp(wireMsg.timestamp, now);
     const chatMessage: ChatMessage = {
       id: wireMsg.id,
       roomId: wireMsg.roomId,
@@ -1531,7 +1570,7 @@ export class WebRtcTransportAdapter implements TransportAdapter {
       senderName: wireMsg.senderName,
       senderFingerprint: formatFingerprint(wireMsg.senderId),
       content: wireMsg.content,
-      timestamp: wireMsg.timestamp,
+      timestamp: safeTimestamp,
       status: 'delivered',
       encrypted: true,
       signature: wireMsg.signature,
@@ -1607,8 +1646,12 @@ export class WebRtcTransportAdapter implements TransportAdapter {
       return;
     }
 
+    await this.pruneExpired();
+    const now = this.nowFn();
     const knownIds = new Set(manifest.messageIds);
-    const localMessages = await this.storage.listMessages(active.room.id);
+    const localMessages = (await this.storage.listMessages(active.room.id))
+      .filter((msg) => !isMessageExpired(msg.timestamp, now, this.retentionMs))
+      .sort(compareMessages);
     const missing = localMessages.filter(
       (msg) => !knownIds.has(msg.id) && Boolean(msg.signature),
     );
@@ -1672,9 +1715,16 @@ export class WebRtcTransportAdapter implements TransportAdapter {
 
     let syncedCount = 0;
     let latestMsg: ChatMessage | null = null;
+    const now = this.nowFn();
+    const sortedBatch = [...batch.messages].sort(compareMessages);
 
-    for (const wireMsg of batch.messages) {
+    for (const wireMsg of sortedBatch) {
       if (wireMsg.roomId !== active.room.id) {
+        continue;
+      }
+
+      if (isMessageExpired(wireMsg.timestamp, now, this.retentionMs)) {
+        // Source of Truth contract: drop expired messages so offline peers cannot resurrect history.
         continue;
       }
 
@@ -1688,6 +1738,7 @@ export class WebRtcTransportAdapter implements TransportAdapter {
         continue;
       }
 
+      const safeTimestamp = clampMessageTimestamp(wireMsg.timestamp, now);
       const chatMessage: ChatMessage = {
         id: wireMsg.id,
         roomId: wireMsg.roomId,
@@ -1695,7 +1746,7 @@ export class WebRtcTransportAdapter implements TransportAdapter {
         senderName: wireMsg.senderName,
         senderFingerprint: formatFingerprint(wireMsg.senderId),
         content: wireMsg.content,
-        timestamp: wireMsg.timestamp,
+        timestamp: safeTimestamp,
         status: 'delivered',
         encrypted: true,
         signature: wireMsg.signature,
@@ -1779,6 +1830,43 @@ export class WebRtcTransportAdapter implements TransportAdapter {
     await this.storage.saveRoom(updated);
     this.emit({ type: 'room:connection', roomId: active.room.id, state });
     this.emit({ type: 'room:updated', room: updated });
+  }
+
+  private startPruneTimer(): void {
+    this.stopPruneTimer();
+    if (this.pruneIntervalMs <= 0) {
+      return;
+    }
+    this.pruneTimer = setInterval(() => {
+      void this.pruneExpired();
+    }, this.pruneIntervalMs);
+    if (
+      this.pruneTimer &&
+      typeof this.pruneTimer === 'object' &&
+      'unref' in this.pruneTimer &&
+      typeof this.pruneTimer.unref === 'function'
+    ) {
+      this.pruneTimer.unref();
+    }
+  }
+
+  private stopPruneTimer(): void {
+    if (this.pruneTimer !== null) {
+      clearInterval(this.pruneTimer);
+      this.pruneTimer = null;
+    }
+  }
+
+  private async pruneExpired(): Promise<number> {
+    if (this.destroyed) {
+      return 0;
+    }
+    const cutoff = this.nowFn() - this.retentionMs;
+    const prunedCount = await this.storage.pruneExpiredMessages(cutoff);
+    if (prunedCount > 0) {
+      this.emit({ type: 'messages:pruned', prunedCount });
+    }
+    return prunedCount;
   }
 
   private emit(event: TransportEvent): void {

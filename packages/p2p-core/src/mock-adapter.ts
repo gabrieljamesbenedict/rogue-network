@@ -1,6 +1,9 @@
 import {
+  MESSAGE_RETENTION_MS,
   base64UrlToBytes,
   bytesToBase64Url,
+  clampMessageTimestamp,
+  compareMessages,
   decodeRoomInvite,
   derivePeerId,
   encodeRoomInvite,
@@ -11,6 +14,7 @@ import {
   generateRoomSecret,
   hashRoomTopic,
   importPrivateKeyJwk,
+  isMessageExpired,
   signData,
   type ChatMessage,
   type CreateRoomOptions,
@@ -104,6 +108,12 @@ export interface MockTransportAdapterOptions {
   channelName?: string;
   /** Initial display name for a newly generated identity. */
   defaultDisplayName?: string;
+  /** Rolling message retention window in ms (default: 7 days / MESSAGE_RETENTION_MS). */
+  retentionMs?: number;
+  /** Periodic pruning interval in ms (default: 15 minutes; set 0 to disable periodic timer). */
+  pruneIntervalMs?: number;
+  /** Optional clock provider (defaults to Date.now, primarily for deterministic tests). */
+  nowFn?: () => number;
 }
 
 const textEncoder = new TextEncoder();
@@ -180,11 +190,15 @@ export class MockTransportAdapter implements TransportAdapter {
   private readonly useBroadcastChannel: boolean;
   private readonly channelName: string;
   private readonly defaultDisplayName: string;
+  private readonly retentionMs: number;
+  private readonly pruneIntervalMs: number;
+  private readonly nowFn: () => number;
 
   private identity: StoredIdentity | null = null;
   private privateKey: CryptoKey | null = null;
   private initialized = false;
   private destroyed = false;
+  private pruneTimer: ReturnType<typeof setInterval> | null = null;
 
   private listeners = new Set<TransportEventListener>();
   private activeRooms = new Set<string>();
@@ -198,6 +212,9 @@ export class MockTransportAdapter implements TransportAdapter {
     this.useBroadcastChannel = options.useBroadcastChannel ?? false;
     this.channelName = options.channelName ?? 'rogue-network-mock-v1';
     this.defaultDisplayName = options.defaultDisplayName ?? 'Mock Peer';
+    this.retentionMs = options.retentionMs ?? MESSAGE_RETENTION_MS;
+    this.pruneIntervalMs = options.pruneIntervalMs ?? 15 * 60 * 1000;
+    this.nowFn = options.nowFn ?? Date.now;
   }
 
   async init(): Promise<PeerIdentity> {
@@ -251,6 +268,9 @@ export class MockTransportAdapter implements TransportAdapter {
     this.initialized = true;
     const publicIdentity = toPublicIdentity(stored);
     this.emit({ type: 'identity:updated', identity: publicIdentity });
+
+    await this.pruneExpired();
+    this.startPruneTimer();
 
     const existingRooms = await this.storage.listRooms();
     for (const room of existingRooms) {
@@ -418,7 +438,11 @@ export class MockTransportAdapter implements TransportAdapter {
     options?: ListMessagesOptions,
   ): Promise<ChatMessage[]> {
     await this.requireIdentity();
-    return this.storage.listMessages(roomId, options);
+    const now = this.nowFn();
+    const messages = await this.storage.listMessages(roomId, options);
+    return messages
+      .filter((m) => !isMessageExpired(m.timestamp, now, this.retentionMs))
+      .sort(compareMessages);
   }
 
   async sendMessage(roomId: string, content: string): Promise<ChatMessage> {
@@ -429,7 +453,7 @@ export class MockTransportAdapter implements TransportAdapter {
     }
 
     const id = globalThis.crypto.randomUUID();
-    const timestamp = Date.now();
+    const timestamp = this.nowFn();
     const canonical = JSON.stringify({
       id,
       roomId,
@@ -556,6 +580,7 @@ export class MockTransportAdapter implements TransportAdapter {
       return;
     }
     this.destroyed = true;
+    this.stopPruneTimer();
 
     const roomIds = Array.from(this.activeRooms);
     for (const roomId of roomIds) {
@@ -598,6 +623,43 @@ export class MockTransportAdapter implements TransportAdapter {
       throw new Error('MockTransportAdapter identity is not initialized.');
     }
     return this.identity;
+  }
+
+  private startPruneTimer(): void {
+    this.stopPruneTimer();
+    if (this.pruneIntervalMs <= 0) {
+      return;
+    }
+    this.pruneTimer = setInterval(() => {
+      void this.pruneExpired();
+    }, this.pruneIntervalMs);
+    if (
+      this.pruneTimer &&
+      typeof this.pruneTimer === 'object' &&
+      'unref' in this.pruneTimer &&
+      typeof this.pruneTimer.unref === 'function'
+    ) {
+      this.pruneTimer.unref();
+    }
+  }
+
+  private stopPruneTimer(): void {
+    if (this.pruneTimer !== null) {
+      clearInterval(this.pruneTimer);
+      this.pruneTimer = null;
+    }
+  }
+
+  private async pruneExpired(): Promise<number> {
+    if (this.destroyed) {
+      return 0;
+    }
+    const cutoff = this.nowFn() - this.retentionMs;
+    const prunedCount = await this.storage.pruneExpiredMessages(cutoff);
+    if (prunedCount > 0) {
+      this.emit({ type: 'messages:pruned', prunedCount });
+    }
+    return prunedCount;
   }
 
   private emit(event: TransportEvent): void {
@@ -653,7 +715,11 @@ export class MockTransportAdapter implements TransportAdapter {
       peer: toPublicIdentity(stored),
     });
 
-    const localMessages = await this.storage.listMessages(room.id);
+    await this.pruneExpired();
+    const now = this.nowFn();
+    const localMessages = (await this.storage.listMessages(room.id))
+      .filter((m) => !isMessageExpired(m.timestamp, now, this.retentionMs))
+      .sort(compareMessages);
     this.publish({
       type: 'sync:manifest',
       roomId: room.id,
@@ -770,7 +836,11 @@ export class MockTransportAdapter implements TransportAdapter {
             topicHash: room.topicHash,
             peer: toPublicIdentity(this.identity),
           });
-          const localMessages = await this.storage.listMessages(packet.roomId);
+          await this.pruneExpired();
+          const now = this.nowFn();
+          const localMessages = (await this.storage.listMessages(packet.roomId))
+            .filter((m) => !isMessageExpired(m.timestamp, now, this.retentionMs))
+            .sort(compareMessages);
           this.publish({
             type: 'sync:manifest',
             roomId: packet.roomId,
@@ -823,8 +893,13 @@ export class MockTransportAdapter implements TransportAdapter {
         if (packet.message.senderId === selfId) {
           return;
         }
+        const now = this.nowFn();
+        if (isMessageExpired(packet.message.timestamp, now, this.retentionMs)) {
+          return;
+        }
         const incoming: ChatMessage = {
           ...packet.message,
+          timestamp: clampMessageTimestamp(packet.message.timestamp, now),
           status: 'delivered',
         };
         const result = await this.storage.saveMessage(incoming);
@@ -888,8 +963,12 @@ export class MockTransportAdapter implements TransportAdapter {
         if (packet.senderId === selfId) {
           return;
         }
+        await this.pruneExpired();
+        const now = this.nowFn();
         const known = new Set(packet.messageIds);
-        const localMessages = await this.storage.listMessages(packet.roomId);
+        const localMessages = (await this.storage.listMessages(packet.roomId))
+          .filter((m) => !isMessageExpired(m.timestamp, now, this.retentionMs))
+          .sort(compareMessages);
         const missing = localMessages.filter((m) => !known.has(m.id));
         if (missing.length === 0) {
           return;
@@ -923,8 +1002,17 @@ export class MockTransportAdapter implements TransportAdapter {
         }
         let syncedCount = 0;
         let latestMsg: ChatMessage | null = null;
-        for (const msg of packet.messages) {
-          const incoming: ChatMessage = { ...msg, status: 'delivered' };
+        const now = this.nowFn();
+        const sortedBatch = [...packet.messages].sort(compareMessages);
+        for (const msg of sortedBatch) {
+          if (isMessageExpired(msg.timestamp, now, this.retentionMs)) {
+            continue;
+          }
+          const incoming: ChatMessage = {
+            ...msg,
+            timestamp: clampMessageTimestamp(msg.timestamp, now),
+            status: 'delivered',
+          };
           const result = await this.storage.saveMessage(incoming);
           if (result.saved) {
             syncedCount += 1;

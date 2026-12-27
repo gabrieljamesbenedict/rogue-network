@@ -1,8 +1,11 @@
-import type {
-  ChatMessage,
-  ListMessagesOptions,
-  PeerIdentity,
-  Room,
+import {
+  MESSAGE_RETENTION_MS,
+  compareMessages,
+  isMessageExpired,
+  type ChatMessage,
+  type ListMessagesOptions,
+  type PeerIdentity,
+  type Room,
 } from '@rogue-network/shared';
 
 /**
@@ -38,6 +41,8 @@ export interface StorageStore {
   getMessage(roomId: string, messageId: string): Promise<ChatMessage | null>;
   saveMessage(message: ChatMessage): Promise<SaveMessageResult>;
   updateMessage(message: ChatMessage): Promise<void>;
+  /** Permanently delete all messages strictly older than `cutoffTimestamp`. Returns count deleted. */
+  pruneExpiredMessages(cutoffTimestamp: number): Promise<number>;
   close(): Promise<void>;
 }
 
@@ -48,20 +53,15 @@ function cloneValue<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-function sortMessagesChronologically(messages: ChatMessage[]): ChatMessage[] {
-  return messages.sort((a, b) => {
-    if (a.timestamp !== b.timestamp) {
-      return a.timestamp - b.timestamp;
-    }
-    return a.id.localeCompare(b.id);
-  });
-}
-
 function applyMessageOptions(
   messages: ChatMessage[],
   options?: ListMessagesOptions,
+  retentionMs: number = MESSAGE_RETENTION_MS,
+  now: number = Date.now(),
 ): ChatMessage[] {
-  let filtered = messages;
+  let filtered = messages.filter(
+    (m) => !isMessageExpired(m.timestamp, now, retentionMs),
+  );
 
   if (options?.beforeTimestamp !== undefined) {
     const before = options.beforeTimestamp;
@@ -73,7 +73,7 @@ function applyMessageOptions(
     filtered = filtered.filter((m) => m.timestamp > after);
   }
 
-  sortMessagesChronologically(filtered);
+  filtered.sort(compareMessages);
 
   if (options?.limit !== undefined && options.limit >= 0) {
     if (
@@ -91,14 +91,26 @@ function applyMessageOptions(
   return filtered;
 }
 
+export interface MemoryStoreOptions {
+  retentionMs?: number;
+  nowFn?: () => number;
+}
+
 // ---------------------------------------------------------------------------
 // In-Memory Fallback Store
 // ---------------------------------------------------------------------------
 
 export class MemoryStore implements StorageStore {
+  private readonly retentionMs: number;
+  private readonly nowFn: () => number;
   private identity: StoredIdentity | null = null;
   private rooms = new Map<string, Room>();
   private messagesByRoom = new Map<string, Map<string, ChatMessage>>();
+
+  constructor(options: MemoryStoreOptions = {}) {
+    this.retentionMs = options.retentionMs ?? MESSAGE_RETENTION_MS;
+    this.nowFn = options.nowFn ?? Date.now;
+  }
 
   async init(): Promise<void> {
     // No-op for in-memory store.
@@ -141,7 +153,7 @@ export class MemoryStore implements StorageStore {
       return [];
     }
     const all = Array.from(roomMessages.values()).map((msg) => cloneValue(msg));
-    return applyMessageOptions(all, options);
+    return applyMessageOptions(all, options, this.retentionMs, this.nowFn());
   }
 
   async getMessage(
@@ -178,6 +190,19 @@ export class MemoryStore implements StorageStore {
     roomMessages.set(message.id, cloneValue(message));
   }
 
+  async pruneExpiredMessages(cutoffTimestamp: number): Promise<number> {
+    let prunedCount = 0;
+    for (const roomMessages of this.messagesByRoom.values()) {
+      for (const [id, msg] of roomMessages.entries()) {
+        if (!Number.isFinite(msg.timestamp) || msg.timestamp < cutoffTimestamp) {
+          roomMessages.delete(id);
+          prunedCount += 1;
+        }
+      }
+    }
+    return prunedCount;
+  }
+
   async close(): Promise<void> {
     // Keep memory state intact unless explicitly discarded by GC.
   }
@@ -197,6 +222,8 @@ const IDENTITY_META_KEY = 'identity';
 export interface IndexedDbStoreOptions {
   dbName?: string;
   indexedDB?: IDBFactory;
+  retentionMs?: number;
+  nowFn?: () => number;
 }
 
 interface MetaRecord<T = unknown> {
@@ -225,6 +252,8 @@ function transactionToPromise(tx: IDBTransaction): Promise<void> {
 export class IndexedDbStore implements StorageStore {
   private readonly dbName: string;
   private readonly idbFactory: IDBFactory;
+  private readonly retentionMs: number;
+  private readonly nowFn: () => number;
   private db: IDBDatabase | null = null;
 
   constructor(options: IndexedDbStoreOptions = {}) {
@@ -234,6 +263,8 @@ export class IndexedDbStore implements StorageStore {
     }
     this.dbName = options.dbName ?? DEFAULT_DB_NAME;
     this.idbFactory = factory;
+    this.retentionMs = options.retentionMs ?? MESSAGE_RETENTION_MS;
+    this.nowFn = options.nowFn ?? Date.now;
   }
 
   async init(): Promise<void> {
@@ -374,6 +405,8 @@ export class IndexedDbStore implements StorageStore {
     return applyMessageOptions(
       messages.map((msg) => cloneValue(msg)),
       options,
+      this.retentionMs,
+      this.nowFn(),
     );
   }
 
@@ -421,6 +454,35 @@ export class IndexedDbStore implements StorageStore {
     await transactionToPromise(tx);
   }
 
+  async pruneExpiredMessages(cutoffTimestamp: number): Promise<number> {
+    const db = await this.ensureDb();
+    const tx = db.transaction(STORE_MESSAGES, 'readwrite');
+    const store = tx.objectStore(STORE_MESSAGES);
+    const cursorReq = store.openCursor();
+    let prunedCount = 0;
+
+    await new Promise<void>((resolve, reject) => {
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
+        if (cursor) {
+          const msg = cursor.value as ChatMessage;
+          if (!Number.isFinite(msg.timestamp) || msg.timestamp < cutoffTimestamp) {
+            cursor.delete();
+            prunedCount += 1;
+          }
+          cursor.continue();
+        } else {
+          resolve();
+        }
+      };
+      cursorReq.onerror = () =>
+        reject(cursorReq.error ?? new Error('Failed to prune expired messages.'));
+    });
+
+    await transactionToPromise(tx);
+    return prunedCount;
+  }
+
   async close(): Promise<void> {
     if (this.db) {
       this.db.close();
@@ -436,5 +498,8 @@ export function createDefaultStorage(
   if (factory) {
     return new IndexedDbStore({ ...options, indexedDB: factory });
   }
-  return new MemoryStore();
+  return new MemoryStore({
+    retentionMs: options.retentionMs,
+    nowFn: options.nowFn,
+  });
 }

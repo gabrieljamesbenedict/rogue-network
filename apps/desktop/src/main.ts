@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { app, BrowserWindow, Menu, shell, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, ipcMain, Menu, shell, type MenuItemConstructorOptions } from 'electron';
+import { createDesktopUpdater } from './updater';
 
 const PROTOCOL_SCHEME = 'rogue';
 const DEFAULT_BG_COLOR = '#F6F5F1';
@@ -226,6 +227,11 @@ if (!hasSingleInstanceLock) {
   void app.whenReady().then(() => {
     registerProtocolClient();
     Menu.setApplicationMenu(buildAppMenu());
+
+    const updater = createDesktopUpdater(() => mainWindow);
+    ipcMain.handle('rogue:updater:check', () => updater.checkForUpdates());
+    ipcMain.handle('rogue:updater:apply', () => updater.applyUpdate());
+
     mainWindow = createMainWindow();
 
     app.on('activate', () => {
