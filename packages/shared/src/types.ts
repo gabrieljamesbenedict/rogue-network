@@ -149,4 +149,5 @@ export type TransportEvent =
   | { type: 'peer:updated'; roomId: string; peer: PeerInfo }
   | { type: 'peer:left'; roomId: string; peerId: string }
   | { type: 'sync:completed'; roomId: string; syncedCount: number }
+  | { type: 'messages:pruned'; roomId?: string; prunedCount: number }
   | { type: 'error'; error: AppError };

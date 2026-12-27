@@ -1,5 +1,10 @@
 import { useState } from 'react';
-import type { PeerIdentity } from '@rogue-network/shared';
+import {
+  APP_VERSION,
+  type AppUpdater,
+  type PeerIdentity,
+  type UpdateStatus,
+} from '@rogue-network/shared';
 import type { ThemePreference } from '../hooks/useRogueApp.js';
 import { copyText } from '../utils/format.js';
 import { IconCheck, IconCopy, IconMonitor, IconMoon, IconSun } from './Icons.js';
@@ -9,18 +14,67 @@ export interface PrivacySheetProps {
   open: boolean;
   identity: PeerIdentity | null;
   theme: ThemePreference;
+  updater?: AppUpdater;
+  updateStatus?: UpdateStatus | null;
+  onCheckForUpdates?: () => void;
+  onApplyUpdate?: () => void;
   onSelectTheme: (theme: ThemePreference) => void;
   onClose: () => void;
+}
+
+function formatUpdateSummary(
+  status: UpdateStatus | null | undefined,
+  currentVersion: string,
+): string {
+  if (!status || status.state === 'idle') {
+    return `Version v${currentVersion}`;
+  }
+  switch (status.state) {
+    case 'checking':
+      return 'Checking for updates…';
+    case 'up-to-date':
+      return `Up to date (v${status.currentVersion})`;
+    case 'available':
+      return status.latestVersion
+        ? `Update v${status.latestVersion} available`
+        : 'Update available';
+    case 'downloading': {
+      const pct =
+        typeof status.progress === 'number'
+          ? ` (${Math.round(status.progress)}%)`
+          : '';
+      return status.latestVersion
+        ? `Downloading v${status.latestVersion}…${pct}`
+        : `Downloading update…${pct}`;
+    }
+    case 'ready':
+      return status.latestVersion
+        ? `Update v${status.latestVersion} ready to install`
+        : 'Update ready to install';
+    case 'error':
+      return status.error ? `Update check failed: ${status.error}` : 'Update check failed';
+  }
 }
 
 export function PrivacySheet({
   open,
   identity,
   theme,
+  updater,
+  updateStatus,
+  onCheckForUpdates,
+  onApplyUpdate,
   onSelectTheme,
   onClose,
 }: PrivacySheetProps) {
   const [copiedFp, setCopiedFp] = useState(false);
+
+  const currentVersion = updater?.getCurrentVersion() ?? APP_VERSION;
+  const isChecking = updateStatus?.state === 'checking';
+  const isDownloading = updateStatus?.state === 'downloading';
+  const canApply =
+    updateStatus?.state === 'ready' ||
+    (updateStatus?.state === 'available' && Boolean(updateStatus.requiresNativeInstall));
 
   const handleCopyFp = async () => {
     if (!identity) return;
@@ -43,6 +97,51 @@ export function PrivacySheet({
       }
     >
       <div className="kv-list">
+        <div className="kv-item">
+          <span className="kv-label">Version &amp; Updates</span>
+          <div className="update-row">
+            <span className="mono" style={{ fontSize: 'var(--text-sm)' }}>
+              v{currentVersion}
+            </span>
+            {updater ? (
+              <div className="banner-actions">
+                {canApply && onApplyUpdate ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={onApplyUpdate}
+                  >
+                    {updateStatus?.state === 'ready'
+                      ? 'Restart to update'
+                      : 'Download release'}
+                  </button>
+                ) : null}
+                {onCheckForUpdates ? (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={onCheckForUpdates}
+                    disabled={isChecking || isDownloading}
+                  >
+                    {isChecking ? 'Checking…' : 'Check for updates'}
+                  </button>
+                ) : null}
+              </div>
+            ) : (
+              <span className="field-hint">Web build updates automatically on reload</span>
+            )}
+          </div>
+          {updater && updateStatus && updateStatus.state !== 'idle' ? (
+            <span
+              className={
+                updateStatus.state === 'error' ? 'field-error' : 'field-hint mono'
+              }
+            >
+              {formatUpdateSummary(updateStatus, currentVersion)}
+            </span>
+          ) : null}
+        </div>
+
         {identity ? (
           <div className="kv-item">
             <span className="kv-label">Local Identity Fingerprint</span>
@@ -94,6 +193,17 @@ export function PrivacySheet({
         </div>
 
         <div className="kv-item">
+          <span className="kv-label">7-Day Rolling History (Source of Truth)</span>
+          <p className="kv-value">
+            Your devices are the sole source of truth. Messages persist locally in
+            IndexedDB, reconcile automatically across online and offline devices upon
+            reconnect, and are pruned automatically after 7 days so expired history is
+            never re-broadcast. As with any honest-client protocol, a modified peer or
+            screenshot could still retain older text.
+          </p>
+        </div>
+
+        <div className="kv-item">
           <span className="kv-label">End-to-End Encryption &amp; Signatures</span>
           <p className="kv-value">
             Every message payload is encrypted with AES-256-GCM (HKDF-SHA-256 key derived
@@ -118,15 +228,6 @@ export function PrivacySheet({
             Direct WebRTC peer connections expose your network IP address to connected
             peers in the same room. Use a VPN or Tor-capable network layer if IP privacy
             against room peers is required.
-          </p>
-        </div>
-
-        <div className="kv-item">
-          <span className="kv-label">Local-Only Storage</span>
-          <p className="kv-value">
-            Keys, rooms, and message history are persisted strictly in your browser or
-            device IndexedDB. Offline messages queue locally and reconcile automatically
-            when a peer reconnects. Clearing site data removes history permanently.
           </p>
         </div>
       </div>

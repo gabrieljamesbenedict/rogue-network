@@ -1,6 +1,6 @@
 {
   "name": "@rogue-network/web",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,9 +10,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@rogue-network/p2p-core": "0.1.0",
-    "@rogue-network/shared": "0.1.0",
-    "@rogue-network/ui": "0.1.0",
+    "@rogue-network/p2p-core": "0.2.0",
+    "@rogue-network/shared": "0.2.0",
+    "@rogue-network/ui": "0.2.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

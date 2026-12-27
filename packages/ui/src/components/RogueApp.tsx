@@ -1,5 +1,9 @@
-import { useMemo, useState } from 'react';
-import type { TransportAdapter } from '@rogue-network/shared';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type {
+  AppUpdater,
+  TransportAdapter,
+  UpdateStatus,
+} from '@rogue-network/shared';
 import { useRogueApp } from '../hooks/useRogueApp.js';
 import { getConnectionDotStatus, getConnectionLabel } from '../utils/format.js';
 import { Composer } from './Composer.js';
@@ -23,9 +27,10 @@ import { Sidebar } from './Sidebar.js';
 
 export interface RogueAppProps {
   adapter: TransportAdapter;
+  updater?: AppUpdater;
 }
 
-export function RogueApp({ adapter }: RogueAppProps) {
+export function RogueApp({ adapter, updater }: RogueAppProps) {
   const app = useRogueApp(adapter);
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -36,6 +41,45 @@ export function RogueApp({ adapter }: RogueAppProps) {
     tab: 'invite',
   });
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+  const [dismissedUpdateKey, setDismissedUpdateKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!updater) {
+      setUpdateStatus(null);
+      return;
+    }
+
+    const unsubscribe = updater.subscribe((next) => {
+      setUpdateStatus(next);
+    });
+
+    const timer = window.setTimeout(() => {
+      void updater.checkForUpdates().catch(() => {
+        // Errors are surfaced via UpdateStatus; never block startup.
+      });
+    }, 2_000);
+
+    return () => {
+      window.clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [updater]);
+
+  const handleCheckForUpdates = useCallback(() => {
+    if (!updater) return;
+    setDismissedUpdateKey(null);
+    void updater.checkForUpdates().catch(() => {
+      // Errors are surfaced via UpdateStatus.
+    });
+  }, [updater]);
+
+  const handleApplyUpdate = useCallback(() => {
+    if (!updater) return;
+    void updater.applyUpdate().catch(() => {
+      // Errors are surfaced via UpdateStatus.
+    });
+  }, [updater]);
 
   const queuedCount = useMemo(
     () =>
@@ -44,6 +88,22 @@ export function RogueApp({ adapter }: RogueAppProps) {
       ).length,
     [app.activeMessages],
   );
+
+  const updateKey =
+    updateStatus &&
+    (updateStatus.state === 'available' ||
+      updateStatus.state === 'downloading' ||
+      updateStatus.state === 'ready')
+      ? `${updateStatus.state}:${updateStatus.latestVersion ?? ''}`
+      : null;
+
+  const showUpdateBanner =
+    updateStatus !== null &&
+    updateKey !== null &&
+    dismissedUpdateKey !== updateKey &&
+    (updateStatus.state === 'downloading' ||
+      updateStatus.state === 'ready' ||
+      (updateStatus.state === 'available' && Boolean(updateStatus.requiresNativeInstall)));
 
   if (app.initializing) {
     return (
@@ -87,6 +147,10 @@ export function RogueApp({ adapter }: RogueAppProps) {
           open={privacyOpen}
           identity={app.identity}
           theme={app.theme}
+          updater={updater}
+          updateStatus={updateStatus}
+          onCheckForUpdates={handleCheckForUpdates}
+          onApplyUpdate={handleApplyUpdate}
           onSelectTheme={app.setTheme}
           onClose={() => setPrivacyOpen(false)}
         />
@@ -123,6 +187,83 @@ export function RogueApp({ adapter }: RogueAppProps) {
         />
 
         <main className="app-main" aria-label="Active conversation">
+          {showUpdateBanner && updateStatus ? (
+            <div className="banner banner-update" role="status" aria-live="polite">
+              <div className="banner-content">
+                <span
+                  className="status-dot"
+                  data-status={
+                    updateStatus.state === 'downloading' ? 'syncing' : 'connected'
+                  }
+                />
+                <span>
+                  {updateStatus.state === 'available' ? (
+                    <>
+                      Update{' '}
+                      <span className="mono">
+                        v{updateStatus.latestVersion ?? 'new'}
+                      </span>{' '}
+                      available
+                    </>
+                  ) : updateStatus.state === 'downloading' ? (
+                    <>
+                      Downloading update{' '}
+                      <span className="mono">
+                        v{updateStatus.latestVersion ?? ''}
+                      </span>
+                      …
+                      {typeof updateStatus.progress === 'number' ? (
+                        <span className="mono tabular-nums">
+                          {' '}
+                          {Math.round(updateStatus.progress)}%
+                        </span>
+                      ) : null}
+                    </>
+                  ) : (
+                    <>
+                      Update{' '}
+                      <span className="mono">
+                        v{updateStatus.latestVersion ?? 'new'}
+                      </span>{' '}
+                      ready
+                    </>
+                  )}
+                </span>
+              </div>
+              <div className="banner-actions">
+                {updateStatus.state === 'available' &&
+                updateStatus.requiresNativeInstall ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={handleApplyUpdate}
+                  >
+                    Download release
+                  </button>
+                ) : null}
+                {updateStatus.state === 'ready' ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={handleApplyUpdate}
+                  >
+                    Restart to update
+                  </button>
+                ) : null}
+                {updateStatus.state !== 'downloading' ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-icon"
+                    onClick={() => setDismissedUpdateKey(updateKey)}
+                    aria-label="Dismiss update notice"
+                  >
+                    <IconClose size={15} />
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
           {app.error ? (
             <div className="banner banner-error" role="alert">
               <div className="banner-content">
@@ -278,6 +419,10 @@ export function RogueApp({ adapter }: RogueAppProps) {
         open={privacyOpen}
         identity={app.identity}
         theme={app.theme}
+        updater={updater}
+        updateStatus={updateStatus}
+        onCheckForUpdates={handleCheckForUpdates}
+        onApplyUpdate={handleApplyUpdate}
         onSelectTheme={app.setTheme}
         onClose={() => setPrivacyOpen(false)}
       />

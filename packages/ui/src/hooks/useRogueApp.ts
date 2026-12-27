@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  compareMessages,
   extractInviteFromUrl,
   type AppError,
   type ChatMessage,
@@ -98,11 +99,12 @@ function upsertMessage(messages: ChatMessage[], incoming: ChatMessage): ChatMess
   const index = messages.findIndex((m) => m.id === incoming.id);
   if (index === -1) {
     const next = [...messages, incoming];
-    next.sort((a, b) => a.timestamp - b.timestamp);
+    next.sort(compareMessages);
     return next;
   }
   const next = [...messages];
   next[index] = incoming;
+  next.sort(compareMessages);
   return next;
 }
 
@@ -315,6 +317,27 @@ export function useRogueApp(adapter: TransportAdapter): UseRogueAppResult {
         case 'sync:completed':
           void loadRoomDetails(event.roomId);
           break;
+        case 'messages:pruned': {
+          const currentActive = activeRoomIdRef.current;
+          if (event.roomId) {
+            if (event.roomId === currentActive) {
+              void loadRoomDetails(event.roomId);
+            }
+          } else if (currentActive) {
+            void loadRoomDetails(currentActive);
+          }
+          void adapter
+            .listRooms()
+            .then((refreshed) => {
+              if (!cancelled) {
+                setRooms(sortRooms(refreshed));
+              }
+            })
+            .catch(() => {
+              // Ignore transient refresh errors after background prune.
+            });
+          break;
+        }
         case 'error':
           setError(event.error);
           break;

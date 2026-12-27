@@ -16,7 +16,11 @@ No central message database, no user accounts, and no phone numbers. Peers conne
 3. **Serverless Discovery + Manual Fallback:**
    - **Automatic signaling:** Peers discover each other via public Nostr relays (`trystero`) using a domain-separated SHA-256 topic hash. Relays never see plaintext room names, room secrets, or message contents.
    - **Manual Direct Pair (zero relays):** Peers can exchange a WebRTC SDP offer and answer out-of-band to establish a direct DataChannel with no signaling relays involved.
-4. **Offline Store-and-Sync:** Messages sent when no peers are connected are persisted locally in IndexedDB as `pending`. When a peer connects over automatic signaling or manual SDP, both sides exchange compact message-ID manifests and sync missing encrypted messages.
+4. **7-Day Rolling Local-First Sync:** Messages sent when no peers are connected are persisted locally in IndexedDB as `pending`. When a peer connects over automatic signaling or manual SDP, both sides exchange compact message-ID manifests and sync missing encrypted messages in deterministic `(timestamp, id)` order with future clock-skew clamping. Messages older than 7 days are automatically pruned locally and dropped on sync so offline devices cannot resurrect expired history.
+5. **Automatic Updates:**
+   - **Web:** Always serves the latest build from GitHub Pages on reload.
+   - **Desktop (`electron-updater`):** Windows and Linux builds check GitHub Releases automatically, download updates in the background, and prompt to restart. Unsigned macOS builds check the latest GitHub Release and link directly to the download.
+   - **Android (`@capgo/capacitor-updater`):** Checks `latest-web.json` from GitHub Releases, downloads the SHA-256-verified web bundle over the air with automatic rollback protection on failed boot, and falls back to linking the APK release when a native shell upgrade is required.
 
 ## Privacy Boundaries
 
