@@ -1,6 +1,6 @@
 {
   "name": "@rogue-network/p2p-core",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "main": "./dist/index.js",
@@ -21,7 +21,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@rogue-network/shared": "0.2.0",
+    "@rogue-network/shared": "0.2.1",
     "trystero": "^0.27.0"
   },
   "devDependencies": {
