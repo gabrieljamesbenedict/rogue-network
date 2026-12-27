@@ -4,17 +4,36 @@ const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 
-// Generates a crisp 512x512 RGBA PNG matching apps/web/public/icon.svg:
-// - Rounded square paper background (#F6F5F1) with subtle border (#D9D6CE)
-// - Signal Cobalt (#1E5A78) center dot and symmetrical signal arcs
+// Generates a crisp 512x512 RGBA PNG of Rogue Network's 5-node P2P topology logo:
+// - Rounded square warm paper background (#F6F5F1) with Signal Cobalt (#1E5A78) rounded border
+// - 5 equal rounded-square nodes (#FFFFFF fill, #1E5A78 stroke) connected orthogonally:
+//   - Top-center <-> Top-right (horizontal)
+//   - Top-center <-> Center (vertical)
+//   - Center (left) -> 90-deg elbow down -> Bottom-left (top)
+//   - Center (right) -> 90-deg elbow down -> Bottom-right (top)
 
 const SIZE = 512;
 const SCALE = SIZE / 64;
 const SAMPLES = 4; // 4x4 supersampling for clean anti-aliasing
 
 const BG = [0xf6, 0xf5, 0xf1];
-const BORDER = [0xd9, 0xd6, 0xce];
-const ACCENT = [0x1e, 0x5a, 0x78];
+const WHITE = [0xff, 0xff, 0xff];
+const COBALT = [0x1e, 0x5a, 0x78];
+
+// Layout in 64x64 logical units
+const NODE_HALF = 5.75;
+const NODE_RADIUS = 2.3;
+const STROKE_HALF = 0.85; // 1.7px stroke width in 64x64 (~13.6px in 512x512)
+const LINK_HALF = 0.85;
+const ELBOW_R = 2.2;
+
+const NODES = [
+  { cx: 32, cy: 15 }, // Top-center
+  { cx: 48, cy: 15 }, // Top-right
+  { cx: 32, cy: 31 }, // Center
+  { cx: 16, cy: 49 }, // Bottom-left
+  { cx: 48, cy: 49 }, // Bottom-right
+];
 
 function roundedRectSdf(px, py, cx, cy, halfW, halfH, r) {
   const qx = Math.abs(px - cx) - (halfW - r);
@@ -24,12 +43,20 @@ function roundedRectSdf(px, py, cx, cy, halfW, halfH, r) {
   return out + inside - r;
 }
 
-function arcSegmentDist(px, py, cx, cy, radius, startRad, endRad) {
+function segmentDist(px, py, ax, ay, bx, by) {
+  const vx = bx - ax;
+  const vy = by - ay;
+  const wx = px - ax;
+  const wy = py - ay;
+  const lenSq = vx * vx + vy * vy;
+  const t = lenSq > 0 ? Math.max(0, Math.min(1, (wx * vx + wy * vy) / lenSq)) : 0;
+  return Math.hypot(px - (ax + t * vx), py - (ay + t * vy));
+}
+
+function arcDist(px, py, cx, cy, radius, startRad, endRad) {
   const dx = px - cx;
   const dy = py - cy;
-  let angle = Math.atan2(dy, dx);
-
-  // Normalize angle relative to the midpoint of the arc
+  const angle = Math.atan2(dy, dx);
   const mid = (startRad + endRad) / 2;
   const halfSpan = (endRad - startRad) / 2;
   let diff = angle - mid;
@@ -39,8 +66,6 @@ function arcSegmentDist(px, py, cx, cy, radius, startRad, endRad) {
   if (Math.abs(diff) <= halfSpan) {
     return Math.abs(Math.hypot(dx, dy) - radius);
   }
-
-  // Distance to the closest rounded endpoint cap
   const sx = cx + radius * Math.cos(startRad);
   const sy = cy + radius * Math.sin(startRad);
   const ex = cx + radius * Math.cos(endRad);
@@ -48,8 +73,30 @@ function arcSegmentDist(px, py, cx, cy, radius, startRad, endRad) {
   return Math.min(Math.hypot(px - sx, py - sy), Math.hypot(px - ex, py - ey));
 }
 
+function connectorDist(px, py) {
+  let d = Infinity;
+
+  // 1. Top-center (right edge x=38) <-> Top-right (left edge x=42) at y=15
+  d = Math.min(d, segmentDist(px, py, 38, 15, 42, 15));
+
+  // 2. Top-center (bottom edge y=21) <-> Center (top edge y=25) at x=32
+  d = Math.min(d, segmentDist(px, py, 32, 21, 32, 25));
+
+  // 3. Center (left edge x=26, y=31) -> rounded 90-deg elbow at (16, 31) -> Bottom-left (top edge y=43, x=16)
+  d = Math.min(d, segmentDist(px, py, 26, 31, 16 + ELBOW_R, 31));
+  d = Math.min(d, segmentDist(px, py, 16, 31 + ELBOW_R, 16, 43));
+  d = Math.min(d, arcDist(px, py, 16 + ELBOW_R, 31 + ELBOW_R, ELBOW_R, Math.PI, (3 * Math.PI) / 2));
+
+  // 4. Center (right edge x=38, y=31) -> rounded 90-deg elbow at (48, 31) -> Bottom-right (top edge y=43, x=48)
+  d = Math.min(d, segmentDist(px, py, 38, 31, 48 - ELBOW_R, 31));
+  d = Math.min(d, segmentDist(px, py, 48, 31 + ELBOW_R, 48, 43));
+  d = Math.min(d, arcDist(px, py, 48 - ELBOW_R, 31 + ELBOW_R, ELBOW_R, -Math.PI / 2, 0));
+
+  return d;
+}
+
 function sampleColor(x64, y64) {
-  // Outer rounded rect: 0..64, rx=12
+  // Outer rounded square canvas: 0..64, rx=12
   const outerSdf = roundedRectSdf(x64, y64, 32, 32, 32, 32, 12);
   if (outerSdf > 0) {
     return [0, 0, 0, 0];
@@ -59,38 +106,29 @@ function sampleColor(x64, y64) {
   let g = BG[1];
   let b = BG[2];
 
-  // Border rect: x=2..62, y=2..62, rx=10, stroke-width=2
-  const borderSdf = Math.abs(roundedRectSdf(x64, y64, 32, 32, 30, 30, 10));
-  if (borderSdf <= 1.0) {
-    r = BORDER[0];
-    g = BORDER[1];
-    b = BORDER[2];
+  // Crisp Signal Cobalt outer rounded border: 2.5..61.5, rx=10, stroke=2.2
+  const borderSdf = Math.abs(roundedRectSdf(x64, y64, 32, 32, 29.5, 29.5, 10));
+  if (borderSdf <= STROKE_HALF) {
+    return [COBALT[0], COBALT[1], COBALT[2], 255];
   }
 
-  // Center circle: (32, 32), r=5
-  const centerDist = Math.hypot(x64 - 32, y64 - 32);
-  let onAccent = centerDist <= 5.0;
+  // Orthogonal connectors (drawn underneath node strokes)
+  if (connectorDist(x64, y64) <= LINK_HALF) {
+    r = COBALT[0];
+    g = COBALT[1];
+    b = COBALT[2];
+  }
 
-  // Signal arcs: r=14 and r=24, +/-45 deg on left and right, stroke-width=3.5 (half=1.75)
-  if (!onAccent) {
-    const halfStroke = 1.75;
-    const deg45 = Math.PI / 4;
-    const deg135 = (3 * Math.PI) / 4;
-    const deg225 = (5 * Math.PI) / 4;
-    if (
-      arcSegmentDist(x64, y64, 32, 32, 14, -deg45, deg45) <= halfStroke ||
-      arcSegmentDist(x64, y64, 32, 32, 14, deg135, deg225) <= halfStroke ||
-      arcSegmentDist(x64, y64, 32, 32, 24, -deg45, deg45) <= halfStroke ||
-      arcSegmentDist(x64, y64, 32, 32, 24, deg135, deg225) <= halfStroke
-    ) {
-      onAccent = true;
+  // 5 equal rounded-square nodes (#FFFFFF fill, #1E5A78 stroke)
+  for (let i = 0; i < NODES.length; i += 1) {
+    const node = NODES[i];
+    const sdf = roundedRectSdf(x64, y64, node.cx, node.cy, NODE_HALF, NODE_HALF, NODE_RADIUS);
+    if (Math.abs(sdf) <= STROKE_HALF) {
+      return [COBALT[0], COBALT[1], COBALT[2], 255];
     }
-  }
-
-  if (onAccent) {
-    r = ACCENT[0];
-    g = ACCENT[1];
-    b = ACCENT[2];
+    if (sdf < 0) {
+      return [WHITE[0], WHITE[1], WHITE[2], 255];
+    }
   }
 
   return [r, g, b, 255];

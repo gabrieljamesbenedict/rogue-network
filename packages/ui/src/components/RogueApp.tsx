@@ -5,7 +5,6 @@ import type {
   UpdateStatus,
 } from '@rogue-network/shared';
 import { useRogueApp } from '../hooks/useRogueApp.js';
-import { getConnectionDotStatus, getConnectionLabel } from '../utils/format.js';
 import { Composer } from './Composer.js';
 import { ConfirmDialog } from './ConfirmDialog.js';
 import { CreateRoomModal } from './CreateRoomModal.js';
@@ -14,15 +13,16 @@ import {
   IconArrowLeft,
   IconClose,
   IconLink,
+  IconPanelRight,
   IconPlus,
   IconRadio,
-  IconTrash,
 } from './Icons.js';
 import { InvitePairModal, type InvitePairTab } from './InvitePairModal.js';
 import { JoinRoomModal } from './JoinRoomModal.js';
 import { MessageStream } from './MessageStream.js';
 import { OnboardingView } from './OnboardingView.js';
-import { PrivacySheet } from './PrivacySheet.js';
+import { ProfileSettingsModal } from './ProfileSettingsModal.js';
+import { RoomSidebar } from './RoomSidebar.js';
 import { Sidebar } from './Sidebar.js';
 
 export interface RogueAppProps {
@@ -35,7 +35,8 @@ export function RogueApp({ adapter, updater }: RogueAppProps) {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [joinOpen, setJoinOpen] = useState(false);
-  const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [profileSettingsOpen, setProfileSettingsOpen] = useState(false);
+  const [roomSidebarOpen, setRoomSidebarOpen] = useState(false);
   const [pairModal, setPairModal] = useState<{ open: boolean; tab: InvitePairTab }>({
     open: false,
     tab: 'invite',
@@ -140,11 +141,11 @@ export function RogueApp({ adapter, updater }: RogueAppProps) {
           pendingInvite={app.pendingInvite}
           theme={app.theme}
           onCycleTheme={app.cycleTheme}
-          onOpenPrivacy={() => setPrivacyOpen(true)}
+          onOpenPrivacy={() => setProfileSettingsOpen(true)}
           onComplete={app.completeOnboarding}
         />
-        <PrivacySheet
-          open={privacyOpen}
+        <ProfileSettingsModal
+          open={profileSettingsOpen}
           identity={app.identity}
           theme={app.theme}
           updater={updater}
@@ -152,19 +153,14 @@ export function RogueApp({ adapter, updater }: RogueAppProps) {
           onCheckForUpdates={handleCheckForUpdates}
           onApplyUpdate={handleApplyUpdate}
           onSelectTheme={app.setTheme}
-          onClose={() => setPrivacyOpen(false)}
+          onClose={() => setProfileSettingsOpen(false)}
         />
       </>
     );
   }
 
   const activeRoom = app.activeRoom;
-  const activeDotStatus = activeRoom
-    ? getConnectionDotStatus(activeRoom.connectionState, activeRoom.peerCount)
-    : 'offline';
-  const activeConnectionText = activeRoom
-    ? getConnectionLabel(activeRoom.connectionState, activeRoom.peerCount)
-    : '';
+  const onlineCount = activeRoom ? Math.max(activeRoom.peerCount, app.activePeers.length) : 0;
 
   return (
     <>
@@ -177,13 +173,10 @@ export function RogueApp({ adapter, updater }: RogueAppProps) {
           identity={app.identity}
           rooms={app.rooms}
           activeRoomId={app.activeRoomId}
-          theme={app.theme}
           onSelectRoom={app.selectRoom}
           onOpenCreateRoom={() => setCreateOpen(true)}
           onOpenJoinRoom={() => setJoinOpen(true)}
-          onOpenPrivacy={() => setPrivacyOpen(true)}
-          onCycleTheme={app.cycleTheme}
-          onUpdateDisplayName={app.updateDisplayName}
+          onOpenProfileSettings={() => setProfileSettingsOpen(true)}
         />
 
         <main className="app-main" aria-label="Active conversation">
@@ -282,80 +275,81 @@ export function RogueApp({ adapter, updater }: RogueAppProps) {
           ) : null}
 
           {activeRoom ? (
-            <>
-              <header className="room-header">
-                <div className="room-header-left">
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-icon mobile-back-btn"
-                    onClick={() => app.setMobileView('list')}
-                    aria-label="Back to rooms"
-                  >
-                    <IconArrowLeft size={18} />
-                  </button>
-                  <div className="room-header-title-group">
-                    <h1 className="room-header-title truncate">
-                      # {activeRoom.name}
-                    </h1>
-                    <div className="room-status-badge">
-                      <span
-                        className="status-dot"
-                        data-status={activeDotStatus}
-                      />
-                      <span>{activeConnectionText}</span>
+            <div className="room-workspace">
+              <div className="room-conversation">
+                <header className="room-header">
+                  <div className="room-header-left">
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-icon mobile-back-btn"
+                      onClick={() => app.setMobileView('list')}
+                      aria-label="Back to rooms"
+                    >
+                      <IconArrowLeft size={18} />
+                    </button>
+                    <div className="room-header-title-row">
+                      <h1 className="room-header-title truncate">
+                        # {activeRoom.name}
+                      </h1>
+                      {onlineCount > 0 ? (
+                        <span className="room-header-online mono tabular-nums">
+                          {onlineCount} online
+                        </span>
+                      ) : null}
                     </div>
                   </div>
-                </div>
 
-                <div className="room-header-actions">
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    onClick={() => setPairModal({ open: true, tab: 'invite' })}
-                    aria-label="Invite or direct pair"
-                  >
-                    <IconLink size={15} />
-                    <span className="room-header-action-label">Invite &amp; Pair</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-icon"
-                    onClick={() => setDeleteDialogOpen(true)}
-                    aria-label={`Leave or delete ${activeRoom.name}`}
-                    title="Leave or delete room"
-                  >
-                    <IconTrash size={16} />
-                  </button>
-                </div>
-              </header>
-
-              {queuedCount > 0 ? (
-                <div className="banner banner-syncing" role="status">
-                  <div className="banner-content">
-                    <span className="status-dot" data-status="syncing" />
-                    <span>
-                      Offline — {queuedCount}{' '}
-                      {queuedCount === 1 ? 'message' : 'messages'} queued locally.
-                      They will sync automatically when a peer connects.
-                    </span>
+                  <div className="room-header-actions">
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-icon"
+                      onClick={() => setRoomSidebarOpen((open) => !open)}
+                      aria-label="Toggle room details"
+                      aria-expanded={roomSidebarOpen}
+                      title="Room details"
+                    >
+                      <IconPanelRight size={18} />
+                    </button>
                   </div>
-                </div>
-              ) : null}
+                </header>
 
-              <MessageStream
+                {queuedCount > 0 ? (
+                  <div className="banner banner-syncing" role="status">
+                    <div className="banner-content">
+                      <span className="status-dot" data-status="syncing" />
+                      <span>
+                        Offline — {queuedCount}{' '}
+                        {queuedCount === 1 ? 'message' : 'messages'} queued locally.
+                        They will sync automatically when a peer connects.
+                      </span>
+                    </div>
+                  </div>
+                ) : null}
+
+                <MessageStream
+                  room={activeRoom}
+                  identity={app.identity}
+                  messages={app.activeMessages}
+                  onOpenManualPair={() => setPairModal({ open: true, tab: 'manual' })}
+                />
+
+                <Composer
+                  roomName={activeRoom.name}
+                  onSend={async (content) => {
+                    await app.sendMessage(activeRoom.id, content);
+                  }}
+                />
+              </div>
+
+              <RoomSidebar
+                open={roomSidebarOpen}
                 room={activeRoom}
-                identity={app.identity}
-                messages={app.activeMessages}
+                peers={app.activePeers}
+                onClose={() => setRoomSidebarOpen(false)}
                 onOpenManualPair={() => setPairModal({ open: true, tab: 'manual' })}
+                onOpenDeleteDialog={() => setDeleteDialogOpen(true)}
               />
-
-              <Composer
-                roomName={activeRoom.name}
-                onSend={async (content) => {
-                  await app.sendMessage(activeRoom.id, content);
-                }}
-              />
-            </>
+            </div>
           ) : (
             <div className="empty-state">
               <div>
@@ -415,16 +409,17 @@ export function RogueApp({ adapter, updater }: RogueAppProps) {
         onAcceptManualAnswer={app.acceptManualAnswer}
       />
 
-      <PrivacySheet
-        open={privacyOpen}
+      <ProfileSettingsModal
+        open={profileSettingsOpen}
         identity={app.identity}
         theme={app.theme}
         updater={updater}
         updateStatus={updateStatus}
+        onUpdateDisplayName={app.updateDisplayName}
         onCheckForUpdates={handleCheckForUpdates}
         onApplyUpdate={handleApplyUpdate}
         onSelectTheme={app.setTheme}
-        onClose={() => setPrivacyOpen(false)}
+        onClose={() => setProfileSettingsOpen(false)}
       />
 
       <ConfirmDialog
@@ -435,12 +430,14 @@ export function RogueApp({ adapter, updater }: RogueAppProps) {
         onSecondaryAction={async () => {
           if (!activeRoom) return;
           setDeleteDialogOpen(false);
+          setRoomSidebarOpen(false);
           await app.leaveRoom(activeRoom.id);
         }}
         confirmLabel="Delete Local History"
         onConfirm={async () => {
           if (!activeRoom) return;
           setDeleteDialogOpen(false);
+          setRoomSidebarOpen(false);
           await app.deleteRoom(activeRoom.id);
         }}
         onCancel={() => setDeleteDialogOpen(false)}

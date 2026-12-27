@@ -1,6 +1,6 @@
 {
   "name": "rogue-network",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "description": "Decentralized serverless P2P messaging over WebRTC",
@@ -9,6 +9,8 @@
     "apps/*"
   ],
   "scripts": {
+    "dev": "npm run dev --workspace=@rogue-network/web",
+    "dev:desktop": "npm run build:web && npm run build:desktop && npm run start --workspace=@rogue-network/desktop",
     "build": "npm run build --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
