@@ -10,8 +10,8 @@ import {
 import { compareSemver } from '../updater.js';
 
 describe('retention helpers', () => {
-  it('exports expected v0.2.0 constants', () => {
-    expect(APP_VERSION).toBe('0.2.0');
+  it('exports expected v0.2.1 constants', () => {
+    expect(APP_VERSION).toBe('0.2.1');
     expect(MESSAGE_RETENTION_MS).toBe(7 * 24 * 60 * 60 * 1000);
     expect(MAX_FUTURE_CLOCK_SKEW_MS).toBe(5 * 60 * 1000);
   });

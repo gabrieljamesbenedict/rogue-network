@@ -1,6 +1,6 @@
 import type { ChatMessage } from './types.js';
 
-export const APP_VERSION = '0.2.0';
+export const APP_VERSION = '0.2.1';
 
 /** Rolling 7-day retention window for local-first message storage & sync. */
 export const MESSAGE_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
