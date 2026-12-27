@@ -97,8 +97,9 @@ function runStorageSuite(name: string, createStore: () => StorageStore) {
       const rooms = await store.listRooms();
       expect(rooms.map((r) => r.id)).toEqual(['room-2', 'room-1']);
 
-      await store.saveMessage(makeMessage('m1', 'room-1', 1000, 'Hello Alpha'));
-      await store.saveMessage(makeMessage('m2', 'room-2', 2000, 'Hello Bravo'));
+      const now = Date.now();
+      await store.saveMessage(makeMessage('m1', 'room-1', now - 2000, 'Hello Alpha'));
+      await store.saveMessage(makeMessage('m2', 'room-2', now - 1000, 'Hello Bravo'));
 
       await store.deleteRoom('room-1');
       expect(await store.getRoom('room-1')).toBeNull();
@@ -114,9 +115,13 @@ function runStorageSuite(name: string, createStore: () => StorageStore) {
 
       await store.saveRoom(makeRoom('room-1'));
 
-      const m1 = makeMessage('msg-1', 'room-1', 1000, 'First');
-      const m2 = makeMessage('msg-2', 'room-1', 2000, 'Second');
-      const m3 = makeMessage('msg-3', 'room-1', 3000, 'Third');
+      const now = Date.now();
+      const t1 = now - 3000;
+      const t2 = now - 2000;
+      const t3 = now - 1000;
+      const m1 = makeMessage('msg-1', 'room-1', t1, 'First');
+      const m2 = makeMessage('msg-2', 'room-1', t2, 'Second');
+      const m3 = makeMessage('msg-3', 'room-1', t3, 'Third');
 
       const firstSave = await store.saveMessage(m2);
       expect(firstSave.saved).toBe(true);
@@ -139,12 +144,12 @@ function runStorageSuite(name: string, createStore: () => StorageStore) {
       expect(latestTwo.map((m) => m.id)).toEqual(['msg-2', 'msg-3']);
 
       const beforeThree = await store.listMessages('room-1', {
-        beforeTimestamp: 3000,
+        beforeTimestamp: t3,
       });
       expect(beforeThree.map((m) => m.id)).toEqual(['msg-1', 'msg-2']);
 
       const afterOne = await store.listMessages('room-1', {
-        afterTimestamp: 1000,
+        afterTimestamp: t1,
         limit: 1,
       });
       expect(afterOne.map((m) => m.id)).toEqual(['msg-2']);
