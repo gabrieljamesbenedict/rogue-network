@@ -9,6 +9,7 @@ import { RogueApp } from '@rogue-network/ui';
 import '@rogue-network/ui/styles/tokens.css';
 import '@rogue-network/ui/styles/base.css';
 import '@rogue-network/ui/styles/app.css';
+import { createAppUpdater } from './updaters/createAppUpdater.js';
 
 function createTransportAdapter(): TransportAdapter {
   const params = new URLSearchParams(window.location.search);
@@ -24,6 +25,7 @@ function createTransportAdapter(): TransportAdapter {
 }
 
 const adapter = createTransportAdapter();
+const updater = createAppUpdater();
 const rootEl = document.getElementById('root');
 
 if (!rootEl) {
@@ -32,6 +34,6 @@ if (!rootEl) {
 
 createRoot(rootEl).render(
   <StrictMode>
-    <RogueApp adapter={adapter} />
+    <RogueApp adapter={adapter} updater={updater} />
   </StrictMode>,
 );
