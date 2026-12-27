@@ -114,23 +114,30 @@ jobs:
           fi
           npm --workspace=@rogue-network/desktop run dist
 
-      - name: Collect desktop release installers
+      - name: Collect desktop installers and updater metadata
         shell: bash
         run: |
           mkdir -p dist-artifacts/desktop
           shopt -s nullglob
+          INSTALLER_COUNT=0
           for artifact in \
             apps/desktop/release/*.exe \
             apps/desktop/release/*.AppImage \
             apps/desktop/release/*.dmg \
             apps/desktop/release/*.zip; do
             cp -v "$artifact" dist-artifacts/desktop/
+            INSTALLER_COUNT=$((INSTALLER_COUNT + 1))
           done
-          if [ -z "$(ls -A dist-artifacts/desktop)" ]; then
+          if [ "${INSTALLER_COUNT}" -eq 0 ]; then
             echo "::error::No desktop installers (*.exe, *.AppImage, *.dmg, *.zip) found in apps/desktop/release/"
             ls -la apps/desktop/release/ || true
             exit 1
           fi
+          for meta in \
+            apps/desktop/release/latest*.yml \
+            apps/desktop/release/*.blockmap; do
+            cp -v "$meta" dist-artifacts/desktop/
+          done
 
       - name: Upload desktop artifacts
         uses: actions/upload-artifact@v4
@@ -165,11 +172,38 @@ jobs:
 
       - name: Build workspaces and web app
         shell: bash
+        env:
+          VITE_BASE_PATH: './'
         run: |
           npm run build --workspace=@rogue-network/shared --if-present
           npm run build --workspace=@rogue-network/p2p-core --if-present
           npm run build --workspace=@rogue-network/ui --if-present
           npm run build:web
+
+      - name: Package Android OTA web bundle and manifest
+        shell: bash
+        env:
+          VERSION: ${{ needs.test.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ ! -f apps/web/dist/index.html ]; then
+            echo "::error::apps/web/dist/index.html not found; web build is incomplete."
+            exit 1
+          fi
+          mkdir -p "${GITHUB_WORKSPACE}/dist-artifacts/mobile"
+          BUNDLE_NAME="rogue-network-${VERSION}-web-bundle.zip"
+          BUNDLE_PATH="${GITHUB_WORKSPACE}/dist-artifacts/mobile/${BUNDLE_NAME}"
+          (cd apps/web/dist && zip -r -q "${BUNDLE_PATH}" .)
+          BUNDLE_SHA256="$(sha256sum "${BUNDLE_PATH}" | awk '{print $1}')"
+          cat > "${GITHUB_WORKSPACE}/dist-artifacts/mobile/latest-web.json" <<EOF
+          {
+            "version": "${VERSION}",
+            "nativeMinVersion": "0.2.0",
+            "url": "https://github.com/gabrieljamesbenedict/rogue-network/releases/download/v${VERSION}/${BUNDLE_NAME}",
+            "sha256": "${BUNDLE_SHA256}"
+          }
+          EOF
+          cat "${GITHUB_WORKSPACE}/dist-artifacts/mobile/latest-web.json"
 
       - name: Sync Capacitor Android project
         run: npm --workspace=@rogue-network/mobile run sync
@@ -265,11 +299,11 @@ jobs:
 
           "${APKSIGNER}" verify --verbose "${FINAL_APK}"
 
-      - name: Upload Android APK artifact
+      - name: Upload Android APK and OTA web-bundle artifacts
         uses: actions/upload-artifact@v4
         with:
           name: mobile-android
-          path: dist-artifacts/mobile/rogue-network-${{ needs.test.outputs.version }}-android.apk
+          path: dist-artifacts/mobile/*
           if-no-files-found: error
 
   publish-release:
@@ -309,19 +343,24 @@ jobs:
           body: |
             ## Rogue Network ${{ needs.test.outputs.tag }}
 
+            ### Highlights
+            - **7-day rolling local-first sync retention**: Expired messages (>7 days) are pruned locally and excluded from peer sync.
+            - **Auto-updates**: Desktop apps update in-place via `electron-updater`; Android apps pull OTA web-bundle updates automatically when compatible with the installed native shell.
+
             ### Live Web App
             - https://gabrieljamesbenedict.github.io/rogue-network/
 
-            ### Desktop Installers
-            - **Linux**: `.AppImage`
-            - **Windows**: `.exe`
-            - **macOS**: `.dmg` / `.zip`
+            ### Desktop Installers & Auto-Update Metadata
+            - **Linux**: `.AppImage` (`latest-linux.yml`)
+            - **Windows**: `.exe` setup & portable (`latest.yml`, `*.blockmap`)
+            - **macOS**: `.dmg` / `.zip` (`latest-mac.yml`, `*.blockmap`)
 
-            ### Android
+            ### Android APK & OTA Web Bundle
             - `rogue-network-${{ needs.test.outputs.version }}-android.apk` (signed v1+v2 APK)
+            - `rogue-network-${{ needs.test.outputs.version }}-web-bundle.zip` & `latest-web.json` (Capacitor OTA web bundle)
 
             ### Verification
-            Download `SHA256SUMS.txt` alongside any installer and verify:
+            Download `SHA256SUMS.txt` alongside any artifact and verify:
             ```sh
             sha256sum -c SHA256SUMS.txt --ignore-missing
             ```
